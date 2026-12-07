@@ -113,6 +113,20 @@ inline void project(device const bfloat *input, Planes planes, device const bflo
             if (row < rows) shared.parts[sg][row][column] = v;
           });
           threadgroup_barrier(mem_flags::mem_threadgroup);
+          if constexpr (!HasLora) {
+#pragma unroll
+            for (uint o = 0; o < kOutputs; ++o) {
+              const uint index = tid + o * GGUF_COLUMN_THREADS, row = index / GGUF_COLUMN_COLUMNS,
+                         column = index % GGUF_COLUMN_COLUMNS, r = row0 + first + row;
+              if (row >= rows) continue;
+              float total = 0.0f;
+              for (uint s = 0; s < GGUF_COLUMN_SPLITS; ++s) total += shared.parts[s][row][column];
+              own[fi][o] = total;
+              if (p.splits > 1) partials[partial(split, r, column)] = total;
+              else output[at(r, column)] = gguf_epilogue<Ep, Out>(total, aux, at(r, column));
+            }
+            return;
+          }
 #pragma unroll
           for (uint o = 0; o < kOutputs; ++o) {
             const uint index = tid + o * GGUF_COLUMN_THREADS, row = index / GGUF_COLUMN_COLUMNS,
